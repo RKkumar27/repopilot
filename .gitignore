@@ -22,3 +22,6 @@ apps/web/dist/
 *.tfstate
 *.tfstate.*
 .DS_Store
+
+# Editor
+.vscode/

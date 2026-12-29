@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -13,6 +14,8 @@ class Settings(BaseSettings):
     mongodb_db: str = "repopilot"
 
     aws_region: str = "ap-south-1"
+    aws_access_key_id: str | None = None
+    aws_secret_access_key: str | None = None
     sqs_endpoint_url: str | None = "http://localhost:4566"
     sqs_queue_url: str = (
         "http://sqs.ap-south-1.localhost.localstack.cloud:4566/000000000000/repopilot-jobs"
@@ -20,6 +23,25 @@ class Settings(BaseSettings):
 
     llm_gateway_base_url: str = ""
     llm_gateway_api_key: str = ""
+
+    github_app_id: str = ""
+    github_webhook_secret: str = ""
+    github_private_key_path: str = ""
+    github_private_key_pem: str = ""
+    github_trigger_label: str = "repopilot"
+    github_api_base_url: str = "https://api.github.com"
+
+    def load_github_private_key(self) -> str:
+        """Load the GitHub App private key PEM from inline env var or file path."""
+        if self.github_private_key_pem.strip():
+            return self.github_private_key_pem.replace("\\n", "\n").strip()
+        if self.github_private_key_path.strip():
+            key_path = Path(self.github_private_key_path).expanduser()
+            return key_path.read_text(encoding="utf-8")
+        raise ValueError(
+            "GitHub private key is not configured. "
+            "Set GITHUB_PRIVATE_KEY_PEM or GITHUB_PRIVATE_KEY_PATH."
+        )
 
 
 @lru_cache
