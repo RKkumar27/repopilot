@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / Web
+node_modules/
+apps/web/dist/
+
+# Secrets & Keys (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Infra & Local State
+.terraform/
+*.tfstate
+*.tfstate.*
+.DS_Store

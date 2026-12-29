@@ -1,0 +1,35 @@
+[project]
+name = "repopilot-workspace"
+version = "0.1.0"
+description = "RepoPilot: autonomous GitHub issue-to-Draft-PR agent"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "httpx>=0.28.0",
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.25.0",
+  "ruff>=0.9.0",
+]
+
+[tool.uv.workspace]
+members = ["packages/shared", "apps/api", "apps/worker"]
+
+[tool.uv.sources]
+repopilot-shared = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = [
+  "packages/shared/tests",
+  "apps/api/tests",
+  "apps/worker/tests",
+]
