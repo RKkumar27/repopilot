@@ -1,0 +1,35 @@
+# Git & VCS
+.git
+.gitignore
+
+# Python virtualenvs & caches
+.venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+**/*.egg-info
+
+# Secrets & local environment (keep .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Frontend dependencies & build artifacts
+apps/web/node_modules
+apps/web/dist
+
+# Generated evaluation results
+evals/results
+
+# Terraform state & local config
+infra/.terraform
+*.tfstate*
+infra/*.tfplan
+infra/terraform.tfvars
+
+# Editor & OS metadata
+.vscode
+.DS_Store

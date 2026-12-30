@@ -1,0 +1,17 @@
+# Copy to infra/terraform.tfvars and adjust non-secret values.
+# NEVER put private keys, webhook secrets, MongoDB URIs, or API keys in this file.
+
+project_name         = "repopilot"
+environment          = "prod"
+aws_region           = "ap-south-1"
+github_app_id        = "123456"
+llm_gateway_base_url = "https://your-llm-gateway.example.com"
+llm_default_model    = "gpt-4o-mini"
+mongodb_db           = "repopilot"
+
+# Set both desired counts to 0 to park ECS Fargate compute cost at $0.
+api_desired_count    = 0
+worker_desired_count = 0
+
+api_image_tag    = "latest"
+worker_image_tag = "latest"

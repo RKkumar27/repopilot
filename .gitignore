@@ -18,9 +18,13 @@ apps/web/dist/
 *.key
 
 # Infra & Local State
+infra/.terraform/
 .terraform/
+infra/*.tfstate*
 *.tfstate
 *.tfstate.*
+infra/terraform.tfvars
+infra/*.tfplan
 .DS_Store
 
 # Generated eval artifacts
