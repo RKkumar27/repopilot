@@ -8,9 +8,9 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 from repopilot_api.dedup import InMemoryDeliveryStore
-from repopilot_api.main import app, get_delivery_store, get_queue_publisher
+from repopilot_api.main import app, get_queue_publisher, get_run_store
 from repopilot_api.security import verify_github_signature
-from repopilot_shared import IssueJobPayload, Settings, get_settings
+from repopilot_shared import InMemoryRunStore, IssueJobPayload, Settings, get_settings
 
 TEST_SECRET = "unit-test-webhook-secret"
 
@@ -63,9 +63,9 @@ def _make_issue_payload(
 
 
 @pytest.fixture
-def webhook_env() -> Generator[tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore]]:
+def webhook_env() -> Generator[tuple[TestClient, FakeQueuePublisher, InMemoryRunStore]]:
     publisher = FakeQueuePublisher()
-    store = InMemoryDeliveryStore()
+    store = InMemoryRunStore()
     settings = Settings(
         _env_file=None,
         github_webhook_secret=TEST_SECRET,
@@ -73,15 +73,15 @@ def webhook_env() -> Generator[tuple[TestClient, FakeQueuePublisher, InMemoryDel
     )
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_queue_publisher] = lambda: publisher
-    app.dependency_overrides[get_delivery_store] = lambda: store
+    app.dependency_overrides[get_run_store] = lambda: store
     try:
         yield TestClient(app, raise_server_exceptions=False), publisher, store
     finally:
         app.dependency_overrides.clear()
 
 
-def test_labeled_issue_accepted_and_enqueued(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+async def test_labeled_issue_accepted_enqueued_and_persisted(
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, store = webhook_env
     body = json.dumps(_make_issue_payload(action="labeled", added_label="RepoPilot")).encode()
@@ -112,11 +112,19 @@ def test_labeled_issue_accepted_and_enqueued(
     assert job.repo_full_name == "acme/repopilot"
     assert job.issue_number == 42
     assert job.trigger_action == "labeled"
-    assert store.is_duplicate("delivery-labeled-1")
+    assert await store.is_duplicate_delivery("delivery-labeled-1")
+
+    detail = client.get(f"/api/runs/{data['run_id']}")
+    assert detail.status_code == 200
+    detail_json = detail.json()
+    assert detail_json["run"]["run_id"] == data["run_id"]
+    assert detail_json["run"]["status"] == "queued"
+    assert detail_json["run"]["issue_number"] == 42
+    assert detail_json["steps"] == []
 
 
 def test_opened_issue_with_trigger_label_accepted(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, _ = webhook_env
     body = json.dumps(
@@ -141,7 +149,7 @@ def test_opened_issue_with_trigger_label_accepted(
 
 
 def test_unlabeled_issue_ignored(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, _ = webhook_env
     body = json.dumps(_make_issue_payload(action="opened", issue_labels=["enhancement"])).encode()
@@ -168,7 +176,7 @@ def test_unlabeled_issue_ignored(
 
 
 def test_bot_sender_ignored(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, _ = webhook_env
     body = json.dumps(
@@ -193,7 +201,7 @@ def test_bot_sender_ignored(
 
 
 def test_tampered_and_missing_signature_return_401(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, _ = webhook_env
     body = json.dumps(_make_issue_payload()).encode()
@@ -224,7 +232,7 @@ def test_tampered_and_missing_signature_return_401(
 
 
 def test_missing_required_headers_return_400(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, _, _ = webhook_env
     body = b"{}"
@@ -238,7 +246,7 @@ def test_missing_required_headers_return_400(
 
 
 def test_duplicate_delivery_ignored_and_not_enqueued_twice(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, _ = webhook_env
     body = json.dumps(_make_issue_payload()).encode()
@@ -264,7 +272,7 @@ def test_duplicate_delivery_ignored_and_not_enqueued_twice(
 
 
 def test_ping_event_ignored(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, _ = webhook_env
     body = json.dumps({"zen": "Keep it logically awesome."}).encode()
@@ -286,8 +294,8 @@ def test_ping_event_ignored(
     assert publisher.published == []
 
 
-def test_failed_publish_does_not_mark_delivery_seen(
-    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryDeliveryStore],
+async def test_failed_publish_does_not_mark_delivery_seen_or_create_run(
+    webhook_env: tuple[TestClient, FakeQueuePublisher, InMemoryRunStore],
 ) -> None:
     client, publisher, store = webhook_env
     publisher.should_fail = True
@@ -301,13 +309,15 @@ def test_failed_publish_does_not_mark_delivery_seen(
 
     failed = client.post("/webhooks/github", content=body, headers=headers)
     assert failed.status_code == 500
-    assert not store.is_duplicate("delivery-retry-1")
+    assert not await store.is_duplicate_delivery("delivery-retry-1")
+    assert await store.list_runs() == []
 
     publisher.should_fail = False
     retried = client.post("/webhooks/github", content=body, headers=headers)
     assert retried.status_code == 202
-    assert store.is_duplicate("delivery-retry-1")
+    assert await store.is_duplicate_delivery("delivery-retry-1")
     assert len(publisher.published) == 1
+    assert len(await store.list_runs()) == 1
 
 
 def test_verify_github_signature_fails_closed() -> None:

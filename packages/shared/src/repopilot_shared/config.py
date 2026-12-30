@@ -21,8 +21,11 @@ class Settings(BaseSettings):
         "http://sqs.ap-south-1.localhost.localstack.cloud:4566/000000000000/repopilot-jobs"
     )
 
-    llm_gateway_base_url: str = ""
+    llm_gateway_base_url: str = "http://localhost:8001"
     llm_gateway_api_key: str = ""
+    llm_default_model: str = "gpt-4o-mini"
+    llm_timeout_seconds: float = 60.0
+    llm_max_retries: int = 3
 
     github_app_id: str = ""
     github_webhook_secret: str = ""

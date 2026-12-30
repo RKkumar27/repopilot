@@ -1,59 +1,20 @@
 import json
-from functools import lru_cache
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from repopilot_shared import (
     IssueJobPayload,
     JobQueuePublisher,
+    RunStore,
     Settings,
-    SQSJobPublisher,
     WebhookAckResponse,
     get_settings,
 )
 
-from repopilot_api.dedup import DeliveryStore, InMemoryDeliveryStore
+from repopilot_api.deps import get_queue_publisher, get_run_store
 from repopilot_api.security import verify_github_signature
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
-
-
-@lru_cache
-def _default_delivery_store() -> InMemoryDeliveryStore:
-    return InMemoryDeliveryStore()
-
-
-@lru_cache
-def _cached_sqs_publisher(
-    queue_url: str,
-    region_name: str,
-    endpoint_url: str | None,
-    aws_access_key_id: str | None,
-    aws_secret_access_key: str | None,
-) -> SQSJobPublisher:
-    return SQSJobPublisher(
-        queue_url=queue_url,
-        region_name=region_name,
-        endpoint_url=endpoint_url,
-        aws_access_key_id=aws_access_key_id,
-        aws_secret_access_key=aws_secret_access_key,
-    )
-
-
-def get_delivery_store() -> DeliveryStore:
-    return _default_delivery_store()
-
-
-def get_queue_publisher(
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> JobQueuePublisher:
-    return _cached_sqs_publisher(
-        queue_url=settings.sqs_queue_url,
-        region_name=settings.aws_region,
-        endpoint_url=settings.sqs_endpoint_url,
-        aws_access_key_id=settings.aws_access_key_id,
-        aws_secret_access_key=settings.aws_secret_access_key,
-    )
 
 
 def _match_trigger_action(
@@ -120,7 +81,7 @@ async def github_webhook(
     request: Request,
     response: Response,
     settings: Annotated[Settings, Depends(get_settings)],
-    delivery_store: Annotated[DeliveryStore, Depends(get_delivery_store)],
+    run_store: Annotated[RunStore, Depends(get_run_store)],
     queue_publisher: Annotated[JobQueuePublisher, Depends(get_queue_publisher)],
 ) -> WebhookAckResponse:
     raw_body = await request.body()
@@ -140,7 +101,7 @@ async def github_webhook(
             detail="Invalid webhook signature",
         )
 
-    if delivery_store.is_duplicate(delivery_id):
+    if await run_store.is_duplicate_delivery(delivery_id):
         return WebhookAckResponse(
             status="ignored",
             reason="duplicate_delivery",
@@ -186,7 +147,8 @@ async def github_webhook(
 
     job = _build_job_payload(payload, delivery_id, trigger_action)
     queue_publisher.publish(job)
-    delivery_store.mark_seen(delivery_id)
+    await run_store.create_run(job)
+    await run_store.mark_delivery_seen(delivery_id)
 
     response.status_code = status.HTTP_202_ACCEPTED
     return WebhookAckResponse(
