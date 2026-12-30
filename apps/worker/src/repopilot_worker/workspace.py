@@ -409,6 +409,7 @@ class RepoWorkspace:
             raise WorkspaceSecurityError(f"Executable {executable!r} is not in allowlist")
 
         env = _build_sanitized_env()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         started = time.monotonic()
         try:
             completed = subprocess.run(

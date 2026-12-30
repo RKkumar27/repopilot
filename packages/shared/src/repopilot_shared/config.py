@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     llm_default_model: str = "gpt-4o-mini"
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 3
+    llm_input_cost_per_1m_usd: float = 0.15
+    llm_output_cost_per_1m_usd: float = 0.60
+
+    agent_max_repair_attempts: int = 2
+    agent_max_files_to_read: int = 12
+    agent_max_files_to_edit: int = 8
+    agent_max_total_tokens: int = 60_000
+    agent_min_triage_confidence: float = 0.5
+    agent_auto_comment_on_issue: bool = True
 
     github_app_id: str = ""
     github_webhook_secret: str = ""

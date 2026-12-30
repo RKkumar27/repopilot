@@ -9,6 +9,7 @@ from uuid import uuid4
 from repopilot_shared import (
     GitHubClient,
     IssueJobPayload,
+    LLMGatewayClient,
     RunRecord,
     RunStatus,
     RunStepRecord,
@@ -17,7 +18,8 @@ from repopilot_shared import (
     StepStatus,
 )
 
-from repopilot_worker.workspace import RepoWorkspace, scrub_secrets
+from repopilot_worker.agent import CodingAgent
+from repopilot_worker.workspace import CommandResult, RepoWorkspace, scrub_secrets
 
 
 class InstallationAuth(Protocol):
@@ -54,12 +56,26 @@ class JobProcessor:
         github_auth: InstallationAuth,
         github_client_factory: GitHubClientFactory = _default_github_client_factory,
         workspace_factory: WorkspaceFactory = _default_workspace_factory,
+        llm_client: LLMGatewayClient | None = None,
+        coding_agent: CodingAgent | None = None,
     ) -> None:
         self._settings = settings
         self._run_store = run_store
         self._github_auth = github_auth
         self._github_client_factory = github_client_factory
         self._workspace_factory = workspace_factory
+        self._llm_client = llm_client or LLMGatewayClient(
+            base_url=settings.llm_gateway_base_url,
+            api_key=settings.llm_gateway_api_key,
+            default_model=settings.llm_default_model,
+            timeout_seconds=settings.llm_timeout_seconds,
+            max_retries=settings.llm_max_retries,
+        )
+        self._coding_agent = coding_agent or CodingAgent(
+            settings=settings,
+            llm_client=self._llm_client,
+            run_store=run_store,
+        )
 
     async def process_job(self, job: IssueJobPayload) -> RunRecord:
         existing = await self._run_store.get_run(job.run_id)
@@ -139,6 +155,7 @@ class JobProcessor:
                     "sample_files": files[:30],
                 }
                 summary = f"Indexed {len(files)} files"
+                baseline_result: CommandResult | None = None
 
                 if "pyproject.toml" in files:
                     baseline_cmd = ["uv", "run", "pytest"] if shutil.which("uv") else ["pytest"]
@@ -169,7 +186,38 @@ class JobProcessor:
                     )
                 )
 
-            completed = await self._run_store.update_run(job.run_id, status=RunStatus.SUCCEEDED)
+                # Step 4: Execute autonomous coding agent loop.
+                current_step = "agent"
+                step_started = time.monotonic()
+                issue = await github_client.get_issue(
+                    job.repo_owner,
+                    job.repo_name,
+                    job.issue_number,
+                )
+                outcome = await self._coding_agent.execute(
+                    job=job,
+                    issue=issue,
+                    repo_info=repo_info,
+                    branch_name=branch_name,
+                    token=token,
+                    workspace=workspace,
+                    github_client=github_client,
+                    repo_files=files,
+                    baseline_result=baseline_result,
+                )
+
+            scrubbed_outcome_error = (
+                scrub_secrets(outcome.error_message, known_secrets)[:2000]
+                if outcome.error_message
+                else None
+            )
+            completed = await self._run_store.update_run(
+                job.run_id,
+                status=outcome.status,
+                pr_url=outcome.pr_url,
+                pr_number=outcome.pr_number,
+                error_message=scrubbed_outcome_error,
+            )
             if completed is None:
                 raise RuntimeError(f"Run {job.run_id} disappeared before completion update")
             return completed

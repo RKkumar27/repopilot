@@ -4,7 +4,7 @@ import logging
 import signal
 import sys
 
-from repopilot_shared import GitHubAppAuth, MongoRunStore, get_settings
+from repopilot_shared import GitHubAppAuth, LLMGatewayClient, MongoRunStore, get_settings
 
 from repopilot_worker.consumer import SQSJobConsumer
 from repopilot_worker.processor import JobProcessor
@@ -36,10 +36,18 @@ async def run_worker(*, once: bool = False) -> None:
             private_key_pem=settings.load_github_private_key(),
             api_base_url=settings.github_api_base_url,
         )
+        llm_client = LLMGatewayClient(
+            base_url=settings.llm_gateway_base_url,
+            api_key=settings.llm_gateway_api_key,
+            default_model=settings.llm_default_model,
+            timeout_seconds=settings.llm_timeout_seconds,
+            max_retries=settings.llm_max_retries,
+        )
         processor = JobProcessor(
             settings=settings,
             run_store=run_store,
             github_auth=github_auth,
+            llm_client=llm_client,
         )
         consumer = SQSJobConsumer(settings=settings, processor=processor)
 
