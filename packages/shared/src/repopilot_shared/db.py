@@ -6,9 +6,11 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from repopilot_shared.models import (
     TERMINAL_RUN_STATUSES,
+    RunMetricsResponse,
     RunRecord,
     RunStatus,
     RunStepRecord,
+    default_counts_by_status,
 )
 from repopilot_shared.schemas import IssueJobPayload
 
@@ -34,6 +36,38 @@ def _build_run_from_job(job: IssueJobPayload) -> RunRecord:
         status=RunStatus.QUEUED,
         created_at=now,
         updated_at=now,
+    )
+
+
+def _build_metrics_response(
+    *,
+    counts_by_status: dict[str, int],
+    total_runs: int,
+    prs_opened: int,
+    total_prompt_tokens: int,
+    total_completion_tokens: int,
+    total_cost_usd: float,
+) -> RunMetricsResponse:
+    normalized_counts = default_counts_by_status()
+    for status_key, count in counts_by_status.items():
+        if status_key in normalized_counts:
+            normalized_counts[status_key] = int(count)
+
+    terminal_runs = sum(normalized_counts[status.value] for status in TERMINAL_RUN_STATUSES)
+    success_rate = (
+        normalized_counts[RunStatus.SUCCEEDED.value] / terminal_runs if terminal_runs > 0 else 0.0
+    )
+    prompt_tokens = int(total_prompt_tokens)
+    completion_tokens = int(total_completion_tokens)
+    return RunMetricsResponse(
+        total_runs=int(total_runs),
+        counts_by_status=normalized_counts,
+        prs_opened=int(prs_opened),
+        success_rate=success_rate,
+        total_prompt_tokens=prompt_tokens,
+        total_completion_tokens=completion_tokens,
+        total_tokens=prompt_tokens + completion_tokens,
+        total_cost_usd=float(total_cost_usd),
     )
 
 
@@ -75,6 +109,8 @@ class RunStore(Protocol):
     async def append_step(self, step: RunStepRecord) -> None: ...
 
     async def list_steps(self, run_id: str) -> list[RunStepRecord]: ...
+
+    async def get_metrics(self) -> RunMetricsResponse: ...
 
 
 class MongoRunStore:
@@ -210,6 +246,68 @@ class MongoRunStore:
         docs = await cursor.to_list(length=None)
         return [RunStepRecord.model_validate(_strip_mongo_id(doc)) for doc in docs]
 
+    async def get_metrics(self) -> RunMetricsResponse:
+        pipeline: list[dict[str, Any]] = [
+            {
+                "$facet": {
+                    "by_status": [
+                        {"$group": {"_id": "$status", "count": {"$sum": 1}}},
+                    ],
+                    "totals": [
+                        {
+                            "$group": {
+                                "_id": None,
+                                "total_runs": {"$sum": 1},
+                                "prs_opened": {
+                                    "$sum": {
+                                        "$cond": [
+                                            {
+                                                "$and": [
+                                                    {"$eq": [{"$type": "$pr_url"}, "string"]},
+                                                    {"$ne": ["$pr_url", ""]},
+                                                ]
+                                            },
+                                            1,
+                                            0,
+                                        ]
+                                    }
+                                },
+                                "total_prompt_tokens": {
+                                    "$sum": {"$ifNull": ["$total_prompt_tokens", 0]}
+                                },
+                                "total_completion_tokens": {
+                                    "$sum": {"$ifNull": ["$total_completion_tokens", 0]}
+                                },
+                                "total_cost_usd": {"$sum": {"$ifNull": ["$total_cost_usd", 0.0]}},
+                            }
+                        }
+                    ],
+                }
+            }
+        ]
+        cursor = await self._runs.aggregate(pipeline)
+        docs = await cursor.to_list(length=1)
+        if not docs:
+            return RunMetricsResponse()
+
+        facet = docs[0]
+        counts_by_status: dict[str, int] = {}
+        for entry in facet.get("by_status", []):
+            status_key = entry.get("_id")
+            if isinstance(status_key, str):
+                counts_by_status[status_key] = int(entry.get("count", 0))
+
+        totals_list = facet.get("totals", [])
+        totals = totals_list[0] if totals_list else {}
+        return _build_metrics_response(
+            counts_by_status=counts_by_status,
+            total_runs=int(totals.get("total_runs", 0)),
+            prs_opened=int(totals.get("prs_opened", 0)),
+            total_prompt_tokens=int(totals.get("total_prompt_tokens", 0)),
+            total_completion_tokens=int(totals.get("total_completion_tokens", 0)),
+            total_cost_usd=float(totals.get("total_cost_usd", 0.0)),
+        )
+
 
 class InMemoryRunStore:
     """In-memory RunStore implementation for fast, Docker-free unit tests."""
@@ -300,3 +398,27 @@ class InMemoryRunStore:
         matched = [step for step in self._steps if step.run_id == run_id]
         matched.sort(key=lambda step: step.created_at)
         return [step.model_copy(deep=True) for step in matched]
+
+    async def get_metrics(self) -> RunMetricsResponse:
+        counts_by_status = default_counts_by_status()
+        prs_opened = 0
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
+        total_cost_usd = 0.0
+
+        for run in self._runs.values():
+            counts_by_status[run.status.value] = counts_by_status.get(run.status.value, 0) + 1
+            if run.pr_url:
+                prs_opened += 1
+            total_prompt_tokens += run.total_prompt_tokens
+            total_completion_tokens += run.total_completion_tokens
+            total_cost_usd += run.total_cost_usd
+
+        return _build_metrics_response(
+            counts_by_status=counts_by_status,
+            total_runs=len(self._runs),
+            prs_opened=prs_opened,
+            total_prompt_tokens=total_prompt_tokens,
+            total_completion_tokens=total_completion_tokens,
+            total_cost_usd=total_cost_usd,
+        )

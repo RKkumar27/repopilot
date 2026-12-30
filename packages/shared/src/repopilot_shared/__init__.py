@@ -17,6 +17,7 @@ from repopilot_shared.llm_client import (
 )
 from repopilot_shared.models import (
     RunDetailResponse,
+    RunMetricsResponse,
     RunRecord,
     RunStatus,
     RunStepRecord,
@@ -42,6 +43,7 @@ __all__ = [
     "PullRequestInfo",
     "RepositoryInfo",
     "RunDetailResponse",
+    "RunMetricsResponse",
     "RunRecord",
     "RunStatus",
     "RunStepRecord",

@@ -120,3 +120,86 @@ def test_health_ready_ok_and_unavailable() -> None:
         assert resp.json()["status"] == "not_ready"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_get_metrics_empty(runs_env: tuple[TestClient, InMemoryRunStore]) -> None:
+    client, _ = runs_env
+    resp = client.get("/api/metrics")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total_runs"] == 0
+    assert body["prs_opened"] == 0
+    assert body["success_rate"] == 0.0
+    assert body["total_tokens"] == 0
+    assert body["counts_by_status"] == {status.value: 0 for status in RunStatus}
+
+
+async def test_get_metrics_populated(
+    runs_env: tuple[TestClient, InMemoryRunStore],
+) -> None:
+    client, store = runs_env
+    run1 = await store.create_run(_make_job("d-1", 1))
+    await store.update_run(
+        run1.run_id,
+        status=RunStatus.SUCCEEDED,
+        pr_url="https://github.com/acme/demo/pull/12",
+        pr_number=12,
+        add_prompt_tokens=800,
+        add_completion_tokens=200,
+        add_cost_usd=0.002,
+    )
+    run2 = await store.create_run(_make_job("d-2", 2))
+    await store.update_run(
+        run2.run_id,
+        status=RunStatus.FAILED,
+        error_message="verify failed",
+        add_prompt_tokens=400,
+        add_completion_tokens=100,
+        add_cost_usd=0.001,
+    )
+    await store.create_run(_make_job("d-3", 3))
+
+    resp = client.get("/api/metrics")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total_runs"] == 3
+    assert body["prs_opened"] == 1
+    assert abs(body["success_rate"] - 0.5) < 1e-9
+    assert body["total_prompt_tokens"] == 1200
+    assert body["total_completion_tokens"] == 300
+    assert body["total_tokens"] == 1500
+    assert abs(body["total_cost_usd"] - 0.003) < 1e-9
+    assert body["counts_by_status"] == {
+        "queued": 1,
+        "running": 0,
+        "succeeded": 1,
+        "failed": 1,
+        "needs_human": 0,
+    }
+
+
+def test_cors_preflight_headers(runs_env: tuple[TestClient, InMemoryRunStore]) -> None:
+    client, _ = runs_env
+    resp = client.options(
+        "/api/metrics",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    allow_methods = resp.headers.get("access-control-allow-methods", "")
+    assert "GET" in allow_methods
+    assert "POST" in allow_methods
+    assert "OPTIONS" in allow_methods
+
+    disallowed = client.options(
+        "/api/metrics",
+        headers={
+            "Origin": "https://evil.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert disallowed.headers.get("access-control-allow-origin") is None

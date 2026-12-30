@@ -6,6 +6,7 @@ from repopilot_shared import (
     RunStatus,
     RunStepRecord,
     RunStore,
+    Settings,
     StepStatus,
 )
 
@@ -136,3 +137,80 @@ async def test_in_memory_run_store_step_ordering_and_terminal_statuses() -> None
         assert updated is not None
         assert updated.completed_at is not None
         assert updated.error_message == "something happened"
+
+
+async def test_in_memory_run_store_get_metrics_empty_and_populated() -> None:
+    store = InMemoryRunStore()
+    empty = await store.get_metrics()
+    assert empty.total_runs == 0
+    assert empty.prs_opened == 0
+    assert empty.success_rate == 0.0
+    assert empty.total_prompt_tokens == 0
+    assert empty.total_completion_tokens == 0
+    assert empty.total_tokens == 0
+    assert empty.total_cost_usd == 0.0
+    assert empty.counts_by_status == {status.value: 0 for status in RunStatus}
+
+    r_ok = await store.create_run(_make_job("d-1", 1))
+    await store.update_run(
+        r_ok.run_id,
+        status=RunStatus.SUCCEEDED,
+        pr_url="https://github.com/acme/repopilot/pull/101",
+        pr_number=101,
+        add_prompt_tokens=1000,
+        add_completion_tokens=250,
+        add_cost_usd=0.003,
+    )
+
+    r_fail = await store.create_run(_make_job("d-2", 2))
+    await store.update_run(
+        r_fail.run_id,
+        status=RunStatus.FAILED,
+        error_message="tests failed",
+        add_prompt_tokens=500,
+        add_completion_tokens=100,
+        add_cost_usd=0.0015,
+    )
+
+    r_human = await store.create_run(_make_job("d-3", 3))
+    await store.update_run(
+        r_human.run_id,
+        status=RunStatus.NEEDS_HUMAN,
+        error_message="low confidence",
+    )
+
+    r_running = await store.create_run(_make_job("d-4", 4))
+    await store.update_run(r_running.run_id, status=RunStatus.RUNNING)
+
+    await store.create_run(_make_job("d-5", 5))  # stays queued
+
+    metrics = await store.get_metrics()
+    assert metrics.total_runs == 5
+    assert metrics.counts_by_status == {
+        "queued": 1,
+        "running": 1,
+        "succeeded": 1,
+        "failed": 1,
+        "needs_human": 1,
+    }
+    assert metrics.prs_opened == 1
+    # 1 succeeded / 3 terminal (succeeded, failed, needs_human)
+    assert abs(metrics.success_rate - (1 / 3)) < 1e-9
+    assert metrics.total_prompt_tokens == 1500
+    assert metrics.total_completion_tokens == 350
+    assert metrics.total_tokens == 1850
+    assert abs(metrics.total_cost_usd - 0.0045) < 1e-9
+
+
+def test_settings_cors_origins_list() -> None:
+    default_settings = Settings()
+    assert default_settings.cors_origins_list() == [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
+    custom = Settings(cors_origins=" https://app.example.com , , https://ops.example.com/  ")
+    assert custom.cors_origins_list() == [
+        "https://app.example.com",
+        "https://ops.example.com/",
+    ]

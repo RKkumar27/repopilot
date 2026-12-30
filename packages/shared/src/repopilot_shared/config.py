@@ -9,6 +9,7 @@ class Settings(BaseSettings):
 
     app_env: str = "local"
     log_level: str = "INFO"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_db: str = "repopilot"
@@ -47,6 +48,10 @@ class Settings(BaseSettings):
     worker_visibility_timeout: int = 300
     worker_command_timeout_seconds: int = 60
     worker_workspace_root: str = ""
+
+    def cors_origins_list(self) -> list[str]:
+        """Parse comma-separated CORS origins into a cleaned list."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     def load_github_private_key(self) -> str:
         """Load the GitHub App private key PEM from inline env var or file path."""

@@ -63,3 +63,18 @@ class RunStepRecord(BaseModel):
 class RunDetailResponse(BaseModel):
     run: RunRecord
     steps: list[RunStepRecord]
+
+
+def default_counts_by_status() -> dict[str, int]:
+    return {status.value: 0 for status in RunStatus}
+
+
+class RunMetricsResponse(BaseModel):
+    total_runs: int = 0
+    counts_by_status: dict[str, int] = Field(default_factory=default_counts_by_status)
+    prs_opened: int = 0
+    success_rate: float = 0.0
+    total_prompt_tokens: int = 0
+    total_completion_tokens: int = 0
+    total_tokens: int = 0
+    total_cost_usd: float = 0.0

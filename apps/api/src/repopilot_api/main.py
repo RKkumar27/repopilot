@@ -4,10 +4,12 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from pymongo.errors import PyMongoError
 from repopilot_shared import MongoRunStore, RunStore, get_settings
 
 from repopilot_api.deps import get_queue_publisher, get_run_store
+from repopilot_api.runs import metrics_router
 from repopilot_api.runs import router as runs_router
 from repopilot_api.webhooks import router as webhooks_router
 
@@ -30,8 +32,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="RepoPilot API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origins_list(),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
+)
 app.include_router(webhooks_router)
 app.include_router(runs_router)
+app.include_router(metrics_router)
 
 __all__ = ["app", "get_queue_publisher", "get_run_store"]
 

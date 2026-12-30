@@ -1,11 +1,19 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from repopilot_shared import RunDetailResponse, RunRecord, RunStatus, RunStore
+from repopilot_shared import RunDetailResponse, RunMetricsResponse, RunRecord, RunStatus, RunStore
 
 from repopilot_api.deps import get_run_store
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
+metrics_router = APIRouter(prefix="/api", tags=["metrics"])
+
+
+@metrics_router.get("/metrics", response_model=RunMetricsResponse)
+async def get_metrics(
+    run_store: Annotated[RunStore, Depends(get_run_store)],
+) -> RunMetricsResponse:
+    return await run_store.get_metrics()
 
 
 @router.get("", response_model=list[RunRecord])
