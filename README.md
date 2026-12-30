@@ -117,7 +117,7 @@ npm run dev
 uv run python -m evals.runner --mode mock --fail-under 1.0
 
 # Live mode against your configured LLM gateway
-uv run python -m evals.runner --mode live --output evals/results/latest
+uv run python -m evals.runner --mode live --output-json evals/results/latest.json --output-md evals/results/latest.md
 ```
 
 ### 6. Build Production Docker Images Locally
