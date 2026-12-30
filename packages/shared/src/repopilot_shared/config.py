@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     github_trigger_label: str = "repopilot"
     github_api_base_url: str = "https://api.github.com"
 
+    worker_poll_wait_seconds: int = 10
+    worker_visibility_timeout: int = 300
+    worker_command_timeout_seconds: int = 60
+    worker_workspace_root: str = ""
+
     def load_github_private_key(self) -> str:
         """Load the GitHub App private key PEM from inline env var or file path."""
         if self.github_private_key_pem.strip():

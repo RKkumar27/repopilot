@@ -1,6 +1,13 @@
 from repopilot_shared.config import Settings, get_settings
 from repopilot_shared.db import InMemoryRunStore, MongoRunStore, RunStore
 from repopilot_shared.github_auth import GitHubAppAuth
+from repopilot_shared.github_client import (
+    GitHubAPIError,
+    GitHubClient,
+    IssueDetails,
+    PullRequestInfo,
+    RepositoryInfo,
+)
 from repopilot_shared.llm_client import (
     ChatMessage,
     LLMGatewayClient,
@@ -20,8 +27,11 @@ from repopilot_shared.schemas import IssueJobPayload, WebhookAckResponse
 
 __all__ = [
     "ChatMessage",
+    "GitHubAPIError",
     "GitHubAppAuth",
+    "GitHubClient",
     "InMemoryRunStore",
+    "IssueDetails",
     "IssueJobPayload",
     "JobQueuePublisher",
     "LLMGatewayClient",
@@ -29,6 +39,8 @@ __all__ = [
     "LLMOutputValidationError",
     "LLMResponse",
     "MongoRunStore",
+    "PullRequestInfo",
+    "RepositoryInfo",
     "RunDetailResponse",
     "RunRecord",
     "RunStatus",
