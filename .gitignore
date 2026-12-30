@@ -23,5 +23,8 @@ apps/web/dist/
 *.tfstate.*
 .DS_Store
 
+# Generated eval artifacts
+evals/results/
+
 # Editor
 .vscode/

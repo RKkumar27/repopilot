@@ -27,6 +27,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+      - run: uv run python -m evals.runner --mode mock --fail-under 1.0
 
   web:
     runs-on: ubuntu-latest
