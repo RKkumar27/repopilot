@@ -10,9 +10,9 @@ Modular Terraform (`>= 1.8`, AWS provider `~> 5.0`) targeting `ap-south-1` by de
 - **Messaging (`messaging.tf`)**: SQS `repopilot-jobs` + `repopilot-jobs-dlq` (`maxReceiveCount = 3`, `visibility_timeout_seconds = 300`, SSE enabled) and a CloudWatch alarm for DLQ visible messages `> 0`.
 - **Secrets (`secrets.tf`)**: Empty Secrets Manager secret shells only (`github-private-key`, `github-webhook-secret`, `mongodb-uri`, `llm-gateway-api-key`). Real values are never stored in Terraform.
 - **Compute (`ecs.tf`)**: ECR repos (`repopilot-api`, `repopilot-worker`, last 5 images retained), 14-day CloudWatch Log Groups, least-privilege IAM roles, ECS Fargate cluster (`repopilot-cluster`), task definitions, ALB (`/health`), and ECS services controlled by `api_desired_count` / `worker_desired_count`.
-- **Frontend (`frontend.tf`)**: Private S3 bucket + CloudFront Distribution with Origin Access Control (OAC) and SPA fallback (`403`/`404` → `/index.html`).
+- **Frontend & Edge (`frontend.tf`)**: Single HTTPS CloudFront Distribution fronting both the private S3 static dashboard (with Origin Access Control on `/`) and the FastAPI ALB (`/api/*`, `/webhooks/*`, and `/health*` with managed `CachingDisabled` and `AllViewer` policies so GitHub webhook headers and query strings pass through untouched). Global `403`/`404` → `/index.html` error overrides are omitted so API error responses are returned unmodified (the React dashboard renders at `/` with no client-side sub-routes).
 
-> **TLS Note:** For production GitHub webhook delivery and browser calls from the HTTPS CloudFront dashboard, attach an ACM certificate to an HTTPS (`443`) ALB listener and redirect HTTP (`80`) to HTTPS (or place CloudFront/API Gateway in front of the ALB).
+> **TLS Note:** CloudFront terminates HTTPS for both the dashboard and FastAPI (`/api/*`, `/webhooks/*`, `/health*`) over a single same-origin domain. For stricter origin hardening, you can optionally attach an ACM certificate to an HTTPS (`443`) ALB listener and switch the CloudFront `alb-api` origin protocol to `https-only`, and/or restrict ALB ingress to the AWS CloudFront managed prefix list.
 
 ## Prerequisites
 - AWS CLI v2 configured with SSO (recommended) or least-privilege deployer credentials
@@ -45,7 +45,7 @@ rm -f repopilot.tfplan
 (Optional) To use remote state, create an S3 bucket + DynamoDB lock table, uncomment the `backend "s3"` block in `versions.tf`, and re-run `terraform init -migrate-state`.
 
 ## 3. Build & Push Container Images to ECR
-Run from the **monorepo root**:
+Run from the **monorepo root**. Include `--platform linux/amd64` when building on Apple Silicon (ARM64) so images match the `X86_64` Fargate task definitions:
 
 ```bash
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
@@ -91,27 +91,26 @@ cd infra
 terraform apply
 ```
 
-Verify health:
+Verify health via CloudFront (the ALB DNS name is also available via `terraform output -raw alb_dns_name` for diagnostics):
 ```bash
-curl -fsS "$(terraform output -raw api_alb_url)/health"
+curl -fsS "$(terraform output -raw dashboard_cloudfront_url)/health"
 ```
 
 ## 6. Deploy the React Operations Console (`apps/web`)
-Run from the **monorepo root**:
+Because CloudFront serves both the SPA and FastAPI from the same HTTPS origin, build with an empty `VITE_API_BASE_URL` so browser requests use relative paths (`/api/*`, `/health/ready`). Run from the **monorepo root**:
 
 ```bash
-API_URL=$(terraform -chdir=infra output -raw api_alb_url)
 BUCKET=$(terraform -chdir=infra output -raw frontend_bucket_name)
 
 cd apps/web
 npm ci
-VITE_API_BASE_URL="$API_URL" npm run build
+VITE_API_BASE_URL="" npm run build
 aws s3 sync dist/ "s3://${BUCKET}/" --delete
 ```
 
 ## 7. Update GitHub App Webhook URL
 In your GitHub App settings:
-1. Copy the output of `terraform -chdir=infra output -raw webhook_url` (or your HTTPS domain pointing to the ALB).
+1. Copy the output of `terraform -chdir=infra output -raw webhook_url` (`https://<cloudfront-domain>/webhooks/github`).
 2. Set it as the **Webhook URL** and confirm the **Webhook secret** matches `repopilot/prod/github-webhook-secret`.
 3. Ensure `Issues` events are subscribed and send a test ping or label an issue with `repopilot`.
 

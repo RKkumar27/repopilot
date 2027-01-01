@@ -1,11 +1,16 @@
 output "api_alb_url" {
-  description = "Base URL of the RepoPilot API Application Load Balancer."
+  description = "Direct HTTP base URL of the RepoPilot API Application Load Balancer (diagnostic; prefer dashboard_cloudfront_url for HTTPS)."
   value       = "http://${aws_lb.api.dns_name}"
 }
 
+output "alb_dns_name" {
+  description = "Diagnostic DNS name of the RepoPilot API Application Load Balancer."
+  value       = aws_lb.api.dns_name
+}
+
 output "webhook_url" {
-  description = "GitHub App webhook endpoint URL."
-  value       = "http://${aws_lb.api.dns_name}/webhooks/github"
+  description = "GitHub App webhook endpoint URL (HTTPS via CloudFront)."
+  value       = "https://${aws_cloudfront_distribution.frontend.domain_name}/webhooks/github"
 }
 
 output "dashboard_cloudfront_url" {
